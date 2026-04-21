@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#f7968e">
+  <title>Sebastian Gladstone</title>
+
+  <!-- Firebase SDK -->
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+    import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut }
+      from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+    import { getFirestore, collection, doc, getDoc, getDocs, query, orderBy, onSnapshot, setDoc, deleteDoc }
+      from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCkB4LSohAyHuSwmkpQgpCnKeb0dGF8QX4",
+      authDomain: "sgg-collector.firebaseapp.com",
+      projectId: "sgg-collector",
+      storageBucket: "sgg-collector.firebasestorage.app",
+      messagingSenderId: "244294049153",
+      appId: "1:244294049153:web:f545d7515b599d549d5c80"
+    };
+
+    const app   = initializeApp(firebaseConfig);
+    const auth  = getAuth(app);
+    const db    = getFirestore(app);
+
+    // ── Auth state ─────────────────────────────────────────────────────────
+    onAuthStateChanged(auth, user => {
+      if (user) {
+        showScreen('home');
+        loadExhibitions(db, user.uid);
+      } else {
+        showScreen('login');
+      }
+    });
+
+    // ── Login ──────────────────────────────────────────────────────────────
+    window.handleLogin = async () => {
+      const email = document.getElementById('login-email').value.trim();
+      const pass  = document.getElementById('login-pass').value;
+      const err   = document.getElementById('login-error');
+      err.textContent = '';
+      try {
+        await signInWithEmailAndPassword(auth, email, pass);
+      } catch (e) {
+        err.textContent = 'Invalid email or password.';
+      }
+    };
+
+    window.handleSignOut = () => signOut(auth);
+
+    // ── Load exhibitions ───────────────────────────────────────────────────
+    async function loadExhibitions(db, uid) {
+      const grid = document.getElementById('exhibition-grid');
+      grid.innerHTML = '<p class="loading-msg">Loading…</p>';
+      try {
+        const q    = query(collection(db, 'exhibitions'), orderBy('openDate', 'desc'));
+        const snap = await getDocs(q);
+        if (snap.empty) {
+          grid.innerHTML = '<p class="loading-msg">No exhibitions yet.</p>';
+          return;
+        }
+        grid.innerHTML = '';
+        snap.forEach(d => {
+          const ex = { id: d.id, ...d.data() };
+          grid.appendChild(buildExhibitionTile(ex));
+        });
+      } catch (e) {
+        grid.innerHTML = '<p class="loading-msg">Could not load exhibitions.</p>';
+        console.error(e);
+      }
+    }
+
+    function buildExhibitionTile(ex) {
+      const tile = document.createElement('div');
+      tile.className = 'ex-tile';
+      tile.onclick = () => openExhibition(ex.id);
+      tile.innerHTML = `
+        <div class="ex-tile-img" style="background-image:url('${ex.coverImage || ''}')"></div>
+        <div class="ex-tile-info">
+          <div class="ex-tile-artist">${ex.artistName || ''}</div>
+          <div class="ex-tile-title">${ex.title || ''}</div>
+          <div class="ex-tile-dates">${ex.dates || ''}</div>
+        </div>`;
+      return tile;
+    }
+
+    // ── Open exhibition ────────────────────────────────────────────────────
+    window.openExhibition = async (exId) => {
+      showScreen('exhibition');
+      document.getElementById('ex-works').innerHTML = '';
+      document.getElementById('ex-artist-img').style.backgroundImage = '';
+      document.getElementById('ex-artist-name').textContent = '';
+      document.getElementById('ex-artist-title').textContent = '';
+
+      const exDoc = await getDoc(doc(db, 'exhibitions', exId));
+      if (!exDoc.exists()) return;
+      const ex = { id: exDoc.id, ...exDoc.data() };
+
+      // Artist hero
+      document.getElementById('ex-artist-img').style.backgroundImage = `url('${ex.artistImage || ex.coverImage || ''}')`;
+      document.getElementById('ex-artist-name').textContent = ex.artistName || '';
+      document.getElementById('ex-artist-title').textContent = ex.title || '';
+      document.getElementById('bio-text').textContent = ex.bio || '';
+
+      // Store CV url for popup
+      window._currentCV = ex.cvUrl || '';
+
+      // Load works
+      const worksSnap = await getDocs(collection(db, 'exhibitions', exId, 'works'));
+      const works = [];
+      worksSnap.forEach(d => works.push({ id: d.id, ...d.data() }));
+      works.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      if (works.length === 0) return;
+
+      // Build swiper
+      buildWorksSwiper(works, exId);
+    };
+
+    // ── Works swiper ───────────────────────────────────────────────────────
+    function buildWorksSwiper(works, exId) {
+      const track  = document.getElementById('ex-works');
+      const outer  = document.getElementById('ex-works-outer');
+      const dots   = document.getElementById('ex-dots');
+      track.innerHTML = '';
+      dots.innerHTML  = '';
+
+      let current = 0;
+
+      const goTo = (n) => {
+        current = Math.max(0, Math.min(n, works.length - 1));
+        track.style.transform = `translateX(-${current * 100}%)`;
+        dots.querySelectorAll('.ex-dot').forEach((d, i) => d.classList.toggle('active', i === current));
+      };
+
+      works.forEach((w, i) => {
+        const slide = document.createElement('div');
+        slide.className = 'work-slide';
+        slide.innerHTML = `
+          <div class="work-img" style="background-image:url('${w.image || ''}')"></div>
+          <div class="work-info">
+            <div class="work-title">${w.title || ''}</div>
+            <div class="work-meta">${[w.year, w.medium, w.dimensions].filter(Boolean).join('  ·  ')}</div>
+            ${w.price ? `<div class="work-price">${w.price}</div>` : ''}
+          </div>
+          <button class="work-msg-btn" onclick="openMessage('${exId}','${w.id}','${(w.title||'').replace(/'/g,"\\'")}')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/>
+            </svg>
+            Enquire
+          </button>`;
+        track.appendChild(slide);
+
+        const dot = document.createElement('div');
+        dot.className = 'ex-dot' + (i === 0 ? ' active' : '');
+        dots.appendChild(dot);
+      });
+
+      // Touch swipe on outer wrapper
+      let startX = 0, startY = 0, dragging = false;
+      outer.addEventListener('touchstart', e => {
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        dragging = true;
+      }, { passive: true });
+      outer.addEventListener('touchend', e => {
+        if (!dragging) return;
+        dragging = false;
+        const dx = e.changedTouches[0].clientX - startX;
+        const dy = e.changedTouches[0].clientY - startY;
+        if (Math.abs(dx) < 30 || Math.abs(dy) > Math.abs(dx)) return;
+        goTo(dx < 0 ? current + 1 : current - 1);
+      }, { passive: true });
+
+      goTo(0);
+    }
+
+    // ── Message / Enquire ──────────────────────────────────────────────────
+    window.openMessage = (exId, workId, workTitle) => {
+      window._msgContext = { exId, workId, workTitle };
+      document.getElementById('msg-work-title').textContent = workTitle;
+      document.getElementById('msg-input').value = '';
+      showOverlay('message-overlay');
+    };
+
+    window.sendMessage = async () => {
+      const text = document.getElementById('msg-input').value.trim();
+      if (!text) return;
+      const user = auth.currentUser;
+      if (!user) return;
+      const { exId, workId, workTitle } = window._msgContext;
+      const convId = user.uid + '_' + exId + '_' + workId;
+      await setDoc(doc(db, 'conversations', convId), {
+        collectorId: user.uid,
+        collectorEmail: user.email,
+        exhibitionId: exId,
+        workId,
+        workTitle,
+        lastMessage: text,
+        lastMessageAt: new Date(),
+        status: 'open'
+      }, { merge: true });
+      const msgRef = doc(collection(db, 'conversations', convId, 'messages'));
+      await setDoc(msgRef, {
+        text,
+        sender: 'collector',
+        senderId: user.uid,
+        createdAt: new Date()
+      });
+      document.getElementById('msg-input').value = '';
+      closeOverlay('message-overlay');
+    };
+
+    // ── Bio / CV overlay ───────────────────────────────────────────────────
+    window.openBio = () => showOverlay('bio-overlay');
+    window.openCV  = () => {
+      if (window._currentCV) window.open(window._currentCV, '_blank');
+    };
+
+    // ── Navigation ─────────────────────────────────────────────────────────
+    window.goHome = () => {
+      showScreen('home');
+      loadExhibitions(db, auth.currentUser?.uid);
+    };
+
+    window.showScreen = showScreen;
+    window.showOverlay = showOverlay;
+    window.closeOverlay = closeOverlay;
+  </script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --pink:      #f7968e;
+      --pink-soft: #fde8e6;
+      --black:     #1a181b;
+      --grey:      #6b7280;
+      --white:     #ffffff;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: var(--pink-soft);
+      color: var(--black);
+      height: 100vh;
+      height: -webkit-fill-available;
+      overflow: hidden;
+    }
+
+    /* ── Screens ─────────────────────────────────────────────────────────── */
+    .screen { display: none; position: fixed; inset: 0; flex-direction: column; background: var(--pink-soft); }
+    .screen.active { display: flex; }
+
+    /* ── Login ───────────────────────────────────────────────────────────── */
+    #screen-login {
+      align-items: center; justify-content: center; gap: 0;
+      background: var(--pink);
+    }
+    .login-logo {
+      margin-bottom: 48px;
+    }
+    .login-logo svg { width: 200px; height: auto; display: block; }
+    .login-card {
+      background: var(--white);
+      border-radius: 24px;
+      padding: 32px 28px;
+      width: min(340px, 90vw);
+      box-shadow: 0 8px 40px rgba(0,0,0,0.12);
+    }
+    .login-card h2 { font-size: 20px; font-weight: 700; margin-bottom: 24px; text-align: center; }
+    .login-field { margin-bottom: 16px; }
+    .login-field label { display: block; font-size: 12px; font-weight: 600; color: var(--grey); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.06em; }
+    .login-field input { width: 100%; padding: 14px; border: 1.5px solid #e5e7eb; border-radius: 12px; font-size: 16px; outline: none; }
+    .login-field input:focus { border-color: var(--pink); }
+    .login-btn { width: 100%; padding: 16px; background: var(--black); color: var(--white); border: none; border-radius: 12px; font-size: 16px; font-weight: 600; cursor: pointer; margin-top: 8px; }
+    #login-error { color: #dc2626; font-size: 13px; text-align: center; margin-top: 12px; min-height: 18px; }
+
+    /* ── Home ────────────────────────────────────────────────────────────── */
+    #screen-home { background: var(--pink-soft); }
+    .home-header {
+      padding: calc(env(safe-area-inset-top, 0px) + 16px) 20px 16px;
+      background: var(--pink-soft);
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid rgba(0,0,0,0.06);
+    }
+    .home-header svg { width: 160px; height: auto; display: block; }
+    .signout-btn { background: none; border: none; color: var(--grey); font-size: 13px; cursor: pointer; }
+    .home-scroll { flex: 1; overflow-y: auto; padding: 24px 16px 40px; }
+    .home-scroll h2 { font-size: 13px; font-weight: 600; color: var(--grey); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 16px; }
+    .loading-msg { color: var(--grey); font-size: 15px; text-align: center; padding: 40px 0; }
+
+    /* Exhibition tiles */
+    #exhibition-grid { display: flex; flex-direction: column; gap: 16px; }
+    .ex-tile { background: var(--white); border-radius: 20px; overflow: hidden; box-shadow: 0 2px 16px rgba(0,0,0,0.07); cursor: pointer; active-scale: 0.98; }
+    .ex-tile:active { transform: scale(0.98); }
+    .ex-tile-img { width: 100%; aspect-ratio: 4/3; background: #e5e7eb center/cover no-repeat; }
+    .ex-tile-info { padding: 16px 18px 18px; }
+    .ex-tile-artist { font-size: 18px; font-weight: 700; margin-bottom: 2px; }
+    .ex-tile-title { font-size: 14px; color: var(--grey); margin-bottom: 6px; }
+    .ex-tile-dates { font-size: 12px; color: var(--grey); letter-spacing: 0.04em; }
+
+    /* ── Exhibition screen ───────────────────────────────────────────────── */
+    #screen-exhibition { background: var(--black); color: var(--white); }
+    .ex-header {
+      position: absolute; top: 0; left: 0; right: 0; z-index: 10;
+      padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 12px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .ex-back-btn { background: rgba(255,255,255,0.15); border: none; color: var(--white); border-radius: 50%; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; cursor: pointer; backdrop-filter: blur(8px); }
+    .ex-header-actions { display: flex; gap: 8px; }
+    .ex-header-btn { background: rgba(255,255,255,0.15); border: none; color: var(--white); border-radius: 20px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; backdrop-filter: blur(8px); }
+
+    /* Artist hero */
+    #ex-artist-img {
+      width: 100%; height: 45vh; flex-shrink: 0;
+      background: #333 center/cover no-repeat;
+      position: relative;
+    }
+    #ex-artist-img::after {
+      content: '';
+      position: absolute; inset: 0;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.1) 40%, rgba(0,0,0,0.7) 100%);
+    }
+    .ex-artist-overlay {
+      position: absolute; bottom: 20px; left: 20px; right: 20px; z-index: 2;
+    }
+    #ex-artist-name { font-size: 28px; font-weight: 700; color: var(--white); line-height: 1.1; }
+    #ex-artist-title { font-size: 15px; color: rgba(255,255,255,0.75); margin-top: 4px; }
+
+    /* Works swiper — fully absolute positioned, no flex height issues */
+    #screen-exhibition { flex-direction: column; }
+    #ex-works-outer {
+      position: absolute;
+      top: 45vh; left: 0; right: 0; bottom: 40px;
+      overflow: hidden;
+    }
+    #ex-works {
+      position: absolute; inset: 0;
+      display: flex;
+      transition: transform 0.35s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+      will-change: transform;
+    }
+    .work-slide {
+      min-width: 100vw; width: 100vw; flex-shrink: 0; height: 100%;
+      display: flex; flex-direction: column;
+    }
+    .work-img { flex: 1; min-height: 0; background: #111 center/contain no-repeat; }
+    .work-info { padding: 14px 20px 6px; flex-shrink: 0; }
+    .work-title { font-size: 18px; font-weight: 700; color: var(--white); }
+    .work-meta  { font-size: 13px; color: rgba(255,255,255,0.55); margin-top: 4px; }
+    .work-price { font-size: 15px; color: var(--white); margin-top: 6px; font-weight: 600; }
+    .work-msg-btn {
+      flex-shrink: 0;
+      margin: 10px 20px 20px;
+      padding: 14px;
+      background: var(--white); color: var(--black);
+      border: none; border-radius: 12px;
+      font-size: 15px; font-weight: 600; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+    }
+    .work-msg-btn svg { width: 18px; height: 18px; }
+    /* dot indicators */
+    #ex-dots { flex-shrink: 0; display: flex; justify-content: center; gap: 6px; padding: 8px 0 calc(env(safe-area-inset-bottom,0px) + 8px); background: var(--black); }
+    .ex-dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.3); transition: background 0.2s; }
+    .ex-dot.active { background: var(--white); }
+
+    /* ── Overlays ─────────────────────────────────────────────────────────── */
+    .overlay {
+      display: none; position: fixed; inset: 0; z-index: 999;
+      background: rgba(0,0,0,0.5); align-items: flex-end; justify-content: center;
+    }
+    .overlay.active { display: flex; }
+    .overlay-sheet {
+      background: var(--white); border-radius: 24px 24px 0 0;
+      width: 100%; padding: 24px 24px calc(env(safe-area-inset-bottom,0px) + 24px);
+      max-height: 85vh; overflow-y: auto;
+    }
+    .overlay-handle { width: 40px; height: 4px; background: #e5e7eb; border-radius: 2px; margin: 0 auto 20px; }
+    .overlay-title { font-size: 18px; font-weight: 700; margin-bottom: 16px; }
+    .overlay-close { float: right; background: none; border: none; font-size: 22px; cursor: pointer; color: var(--grey); margin-top: -4px; }
+    .msg-work-ref { font-size: 13px; color: var(--grey); margin-bottom: 16px; }
+    .msg-input {
+      width: 100%; padding: 14px; border: 1.5px solid #e5e7eb; border-radius: 12px;
+      font-size: 16px; resize: none; outline: none; font-family: inherit;
+      margin-bottom: 12px;
+    }
+    .msg-input:focus { border-color: var(--pink); }
+    .msg-send-btn {
+      width: 100%; padding: 16px; background: var(--black); color: var(--white);
+      border: none; border-radius: 12px; font-size: 16px; font-weight: 600; cursor: pointer;
+    }
+
+    /* Bio overlay */
+    #bio-text { font-size: 15px; line-height: 1.7; color: #374151; }
+    .cv-btn {
+      display: inline-block; margin-top: 20px;
+      padding: 12px 24px; background: var(--black); color: var(--white);
+      border: none; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ── Login screen ─────────────────────────────────────────────────── -->
+  <div class="screen active" id="screen-login">
+    <div class="login-logo">
+      <svg viewBox="0 0 245.05 31.32" xmlns="http://www.w3.org/2000/svg">
+        <text style="fill:#1a181b;font-family:Georgia,serif;font-size:27.24px;" transform="translate(0 23.06)">
+          <tspan x="0" y="0">Sebastian Gladstone</tspan>
+        </text>
+      </svg>
+    </div>
+    <div class="login-card">
+      <h2>Sign in</h2>
+      <div class="login-field">
+        <label>Email</label>
+        <input type="email" id="login-email" autocomplete="email" placeholder="you@example.com">
+      </div>
+      <div class="login-field">
+        <label>Password</label>
+        <input type="password" id="login-pass" autocomplete="current-password" placeholder="••••••••">
+      </div>
+      <button class="login-btn" onclick="handleLogin()">Sign in</button>
+      <div id="login-error"></div>
+    </div>
+  </div>
+
+  <!-- ── Home screen ───────────────────────────────────────────────────── -->
+  <div class="screen" id="screen-home">
+    <div class="home-header">
+      <svg viewBox="0 0 245.05 31.32" xmlns="http://www.w3.org/2000/svg">
+        <text style="fill:#1a181b;font-family:Georgia,serif;font-size:27.24px;" transform="translate(0 23.06)">
+          <tspan x="0" y="0">Sebastian Gladstone</tspan>
+        </text>
+      </svg>
+      <button class="signout-btn" onclick="handleSignOut()">Sign out</button>
+    </div>
+    <div class="home-scroll">
+      <h2>Exhibitions</h2>
+      <div id="exhibition-grid"></div>
+    </div>
+  </div>
+
+  <!-- ── Exhibition screen ─────────────────────────────────────────────── -->
+  <div class="screen" id="screen-exhibition">
+    <div class="ex-header">
+      <button class="ex-back-btn" onclick="goHome()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
+          <path d="M15 18l-6-6 6-6"/>
+        </svg>
+      </button>
+      <div class="ex-header-actions">
+        <button class="ex-header-btn" onclick="openBio()">About</button>
+        <button class="ex-header-btn" onclick="openCV()">CV</button>
+      </div>
+    </div>
+    <div id="ex-artist-img">
+      <div class="ex-artist-overlay">
+        <div id="ex-artist-name"></div>
+        <div id="ex-artist-title"></div>
+      </div>
+    </div>
+    <div id="ex-works-outer">
+      <div id="ex-works"></div>
+    </div>
+    <div id="ex-dots"></div>
+  </div>
+
+  <!-- ── Message overlay ───────────────────────────────────────────────── -->
+  <div class="overlay" id="message-overlay" onclick="closeOverlay('message-overlay')">
+    <div class="overlay-sheet" onclick="event.stopPropagation()">
+      <div class="overlay-handle"></div>
+      <button class="overlay-close" onclick="closeOverlay('message-overlay')">×</button>
+      <div class="overlay-title">Enquire</div>
+      <div class="msg-work-ref" id="msg-work-title"></div>
+      <textarea class="msg-input" id="msg-input" rows="4" placeholder="I'm interested in this work…"></textarea>
+      <button class="msg-send-btn" onclick="sendMessage()">Send message</button>
+    </div>
+  </div>
+
+  <!-- ── Bio overlay ───────────────────────────────────────────────────── -->
+  <div class="overlay" id="bio-overlay" onclick="closeOverlay('bio-overlay')">
+    <div class="overlay-sheet" onclick="event.stopPropagation()">
+      <div class="overlay-handle"></div>
+      <button class="overlay-close" onclick="closeOverlay('bio-overlay')">×</button>
+      <div class="overlay-title" id="bio-artist-name">About the Artist</div>
+      <p id="bio-text"></p>
+      <button class="cv-btn" onclick="openCV()">View CV</button>
+    </div>
+  </div>
+
+  <script>
+    function showScreen(name) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      document.getElementById('screen-' + name).classList.add('active');
+    }
+    function showOverlay(id) { document.getElementById(id).classList.add('active'); }
+    function closeOverlay(id) { document.getElementById(id).classList.remove('active'); }
+  </script>
+
+</body>
+</html>

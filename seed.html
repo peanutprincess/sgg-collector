@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SGG — Seed Test Data</title>
+  <style>
+    body { font-family: -apple-system, sans-serif; max-width: 500px; margin: 60px auto; padding: 0 24px; }
+    h1 { font-size: 22px; margin-bottom: 8px; }
+    p  { color: #6b7280; font-size: 14px; margin-bottom: 32px; }
+    button { padding: 14px 28px; background: #1a181b; color: #fff; border: none; border-radius: 10px; font-size: 15px; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    #log { margin-top: 24px; font-size: 13px; color: #374151; line-height: 1.8; white-space: pre-wrap; }
+    .ok  { color: #16a34a; }
+    .err { color: #dc2626; }
+  </style>
+</head>
+<body>
+  <h1>Seed Test Exhibition</h1>
+  <p>Click the button to populate Firestore with a sample Ce Roser exhibition for testing. Safe to run multiple times — it will overwrite existing test data.</p>
+  <button id="btn" onclick="seed()">Seed Test Data</button>
+  <div id="log"></div>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+    import { getFirestore, doc, setDoc, collection }
+      from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCkB4LSohAyHuSwmkpQgpCnKeb0dGF8QX4",
+      authDomain: "sgg-collector.firebaseapp.com",
+      projectId: "sgg-collector",
+      storageBucket: "sgg-collector.firebasestorage.app",
+      messagingSenderId: "244294049153",
+      appId: "1:244294049153:web:f545d7515b599d549d5c80"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db  = getFirestore(app);
+
+    const log = (msg, cls = '') => {
+      const el = document.getElementById('log');
+      el.innerHTML += `<span class="${cls}">${msg}</span>\n`;
+    };
+
+    window.seed = async () => {
+      const btn = document.getElementById('btn');
+      btn.disabled = true;
+      document.getElementById('log').innerHTML = '';
+
+      try {
+        const exId = 'ce-roser-2026';
+
+        // ── Exhibition document ─────────────────────────────────────────
+        log('Creating exhibition…');
+        await setDoc(doc(db, 'exhibitions', exId), {
+          title:       'New Paintings',
+          artistName:  'Ce Roser',
+          dates:       'April 19 – June 7, 2026',
+          openDate:    new Date('2026-04-19'),
+          coverImage:  'https://images.unsplash.com/photo-1578301978693-85fa9c0320b9?w=800&q=80',
+          artistImage: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800&q=80',
+          bio: 'Ce Roser (b. 1953, New York) is an American painter whose work explores the intersection of abstraction and landscape. Her large-scale canvases are characterized by bold, gestural mark-making and a vibrant use of color that evokes movement and natural phenomena. Roser studied at the Art Students League of New York and has exhibited widely in galleries and institutions across the United States and Europe. Her work is held in numerous private and public collections.',
+          cvUrl:       '',
+          location:    'NYC',
+          published:   true
+        });
+        log('✓ Exhibition created', 'ok');
+
+        // ── Works ───────────────────────────────────────────────────────
+        const works = [
+          {
+            order: 0,
+            title: 'Untitled No. 1',
+            year: '2025',
+            medium: 'Oil on canvas',
+            dimensions: '60 × 48 in',
+            price: 'Price on request',
+            image: 'https://images.unsplash.com/photo-1578301978693-85fa9c0320b9?w=900&q=80'
+          },
+          {
+            order: 1,
+            title: 'Yellow Arc',
+            year: '2025',
+            medium: 'Oil on canvas',
+            dimensions: '72 × 60 in',
+            price: 'Price on request',
+            image: 'https://images.unsplash.com/photo-1561214115-f2f134cc4912?w=900&q=80'
+          },
+          {
+            order: 2,
+            title: 'Storm Study',
+            year: '2024',
+            medium: 'Oil on linen',
+            dimensions: '48 × 36 in',
+            price: 'Price on request',
+            image: 'https://images.unsplash.com/photo-1549490349-8643362247b5?w=900&q=80'
+          },
+          {
+            order: 3,
+            title: 'Blue Ground',
+            year: '2024',
+            medium: 'Acrylic on canvas',
+            dimensions: '84 × 72 in',
+            price: 'Price on request',
+            image: 'https://images.unsplash.com/photo-1541961017774-22349e4a1262?w=900&q=80'
+          },
+          {
+            order: 4,
+            title: 'Green Passage',
+            year: '2025',
+            medium: 'Oil on canvas',
+            dimensions: '60 × 50 in',
+            price: 'Price on request',
+            image: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=900&q=80'
+          }
+        ];
+
+        log('Creating works…');
+        for (const w of works) {
+          await setDoc(doc(collection(db, 'exhibitions', exId, 'works')), w);
+          log(`  ✓ ${w.title}`, 'ok');
+        }
+
+        log('\n✅ All done! Open index.html and sign in to see the exhibition.', 'ok');
+      } catch (e) {
+        log('\n❌ Error: ' + e.message, 'err');
+        console.error(e);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  </script>
+</body>
+</html>
